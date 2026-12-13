@@ -1,4 +1,2 @@
-- No more freezing — Videos now keep playing smoothly past the first minute.
-- Blocked channels stay blocked — Channels you block no longer show up in search, Shorts, your Subscriptions or notifications. To unblock one, go to You → Blocked channels.
-- Channel links open properly — Tapping a channel link like youtube.com/@name now opens that channel.
-- Neater Settings — Settings are easier to read, with nothing squeezed or cut off.
+- Tablet support — StreamTube now fills the whole screen on tablets, sideways or upright, with videos side by side.
+- Channel videos show right away — Channels that used to show a "Videos" folder now list their videos directly.

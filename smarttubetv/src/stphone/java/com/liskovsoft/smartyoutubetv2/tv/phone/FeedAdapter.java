@@ -436,13 +436,61 @@ public class FeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         return -1;
     }
 
+    private int mColumns = 1;
+
+    /** Video cards per row: 1 on phones, more on tablets */
+    public void setColumns(int columns) {
+        mColumns = Math.max(1, columns);
+    }
+
+    public int getColumns() {
+        return mColumns;
+    }
+
+    /**
+     * Grid spans: 2 on phones (a Short takes 1, everything else 2). Tablets use 24, so 2, 3 or 4 video columns and any
+     * short row of Shorts (up to 8) divide it evenly.
+     */
+    public int getSpanCount() {
+        return mColumns > 1 ? 24 : 2;
+    }
+
     public GridLayoutManager.SpanSizeLookup getSpanSizeLookup() {
         return new GridLayoutManager.SpanSizeLookup() {
             @Override
             public int getSpanSize(int position) {
-                return getItemViewType(position) == VT_SHORT ? 1 : 2;
+                int total = getSpanCount();
+                if (position < 0 || position >= getItemCount()) {
+                    return total;
+                }
+                int type = getItemViewType(position);
+                if (mColumns == 1) {
+                    return type == VT_SHORT ? 1 : 2;
+                }
+                if (type == VT_SHORT) {
+                    // A whole Shorts page: 2 per column. A Shorts row in a feed: its tiles share the full width.
+                    int perRow = mMode == MODE_SHORTS ? mColumns * 2 : Math.min(shortRun(position), mColumns * 2);
+                    return Math.max(1, total / Math.max(1, perRow));
+                }
+                if (type == VT_VIDEO || type == VT_ROW) {
+                    return total / mColumns; // one column
+                }
+                return total; // headers, shelves, settings... full width
             }
         };
+    }
+
+    /** How many Shorts tiles sit next to each other in the list around this one */
+    private int shortRun(int position) {
+        int start = position;
+        while (start > 0 && getItemViewType(start - 1) == VT_SHORT) {
+            start--;
+        }
+        int end = position;
+        while (end < getItemCount() - 1 && getItemViewType(end + 1) == VT_SHORT) {
+            end++;
+        }
+        return end - start + 1;
     }
 
     // endregion

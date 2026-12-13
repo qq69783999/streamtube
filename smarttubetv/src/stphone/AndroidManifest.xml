@@ -47,6 +47,14 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="text/plain" />
         </intent>
+        <!-- The YouTube app: when it holds youtube.com links, StreamTube's link switches are greyed out -->
+        <package android:name="com.google.android.youtube" />
+        <!-- Browsers: sign-in opens there even when StreamTube owns youtube.com links -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
     </queries>
 
     <!-- Browsing uses the phone UI in portrait. The remaining Leanback screens (player, sign-in) stay landscape. -->
@@ -54,19 +62,19 @@
         android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneApplication"
         tools:replace="android:name">
 
-        <!-- Phone UI: portrait screens driven by SmartTube's existing presenters -->
+        <!-- Phone UI (upright on phones, any way round on tablets: see PhoneActivity): screens driven by SmartTube's existing presenters -->
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneBrowseActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:exported="true"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait"
+            android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneSearchActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait"
+            android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustResize|stateHidden" />
         <!-- Menus as phone bottom sheets -->
         <activity
@@ -102,20 +110,20 @@
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneSignInActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneChannelActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneChannelUploadsActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
 
         <!-- Launcher activity: portrait, and the app shortcuts (long press the icon) -->
-        <activity android:name="com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation">
+        <activity android:name="com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity" android:screenOrientation="unspecified" tools:replace="android:screenOrientation">
             <!-- The home screen icon comes from one of the two aliases below (Settings › App icon), not from here -->
             <intent-filter tools:node="remove">
                 <action android:name="android.intent.action.MAIN" />
@@ -221,41 +229,41 @@
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneUpdateActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
         <!-- Notifications tab: new videos from subscribed channels -->
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneNotificationsActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
         <!-- Settings > Customize and Settings > What's new -->
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneCustomizeActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneWhatsNewActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
         <!-- You > Saved playlists -->
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneSavedPlaylistsActivity"
             android:exported="false"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneMomentsActivity"
             android:exported="false"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
         <!-- You > Downloads, and the in-app player for downloaded files -->
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneDownloadsActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="unspecified" />
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.phone.PhoneLocalPlayerActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection|keyboardHidden"
