@@ -80,6 +80,7 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
     private Object mSubsAllContent; // the feed of all channels, put back when the channel is unselected
     private io.reactivex.disposables.Disposable mSubsChannelAction;
     private ImageView mTopAvatar;
+    private PhoneSeasonalTheme mSeasonalTheme;
     private SettingsGroup mSettingsGroup; // last Settings content, rebuilt when the notification setting changes
 
     /** The task Home lives in: the player belongs in the same one (one card in recents) */
@@ -98,6 +99,7 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
 
         applyInsets(findViewById(R.id.phone_root), findViewById(R.id.phone_top_bar), mBottomBar);
         setupList(this);
+        mSeasonalTheme = new PhoneSeasonalTheme(this);
         mFeedPreview = new PhoneFeedPreview(this, mList, new PhoneFeedPreview.Host() {
             @Override
             public boolean previewsWanted() {
@@ -187,6 +189,7 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
     protected void onResume() {
         super.onResume();
         sTaskId = getTaskId();
+        mSeasonalTheme.resume();
         // New build waiting? A small Update card (can be turned off on the update screen)
         getWindow().getDecorView().postDelayed(() -> {
             if (!isFinishing() && !isDestroyed()) {
@@ -198,6 +201,9 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
         }
         if (mFeedPreview != null) {
             mFeedPreview.onResume();
+        }
+        if (!mIsFirstResume && isSettingsPage()) {
+            refreshSettingsRows(); // back from Android's settings (battery, notifications): the rows show what's now
         }
         if (mTabStyle != PhoneTweaks.tabStyle(this)) {
             applyTabStyle(); // changed in Customize
@@ -243,6 +249,60 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
      * owner by itself): the app's "Open by default" settings, where "Add link" turns on youtube.com, youtu.be...
      */
     private void openLinkSettings() {
+        if (Build.VERSION.SDK_INT >= 31 && isYouTubeAppHoldingLinks()) {
+            // Android won't let two apps own the same links: the YouTube app has to let go of them first
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.phone_open_links)
+                    .setMessage(R.string.phone_open_links_youtube)
+                    .setPositiveButton(R.string.phone_open_links_step1, (d, w) -> openOpenByDefault(YOUTUBE_PACKAGE))
+                    .setNegativeButton(R.string.phone_open_links_step2, (d, w) -> openOwnLinkSettings())
+                    .show();
+            return;
+        }
+        openOwnLinkSettings();
+    }
+
+    private static final String YOUTUBE_PACKAGE = "com.google.android.youtube";
+
+    /**
+     * True when the YouTube app is installed and still opens youtube.com links itself (then StreamTube's are greyed out).
+     */
+    @androidx.annotation.RequiresApi(31)
+    private boolean isYouTubeAppHoldingLinks() {
+        try {
+            getPackageManager().getApplicationInfo(YOUTUBE_PACKAGE, 0);
+        } catch (Exception e) {
+            return false; // not installed
+        }
+        try {
+            android.content.pm.verify.domain.DomainVerificationManager manager =
+                    getSystemService(android.content.pm.verify.domain.DomainVerificationManager.class);
+            android.content.pm.verify.domain.DomainVerificationUserState own =
+                    manager != null ? manager.getDomainVerificationUserState(getPackageName()) : null;
+            if (own != null) {
+                Integer state = own.getHostToStateMap().get("www.youtube.com");
+                if (state != null && state == android.content.pm.verify.domain.DomainVerificationUserState.DOMAIN_STATE_SELECTED) {
+                    return false; // already ours
+                }
+            }
+        } catch (Exception e) {
+            // Unknown: show the steps anyway
+        }
+        return true;
+    }
+
+    private void openOpenByDefault(String packageName) {
+        try {
+            startActivity(new android.content.Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
+                    android.net.Uri.parse("package:" + packageName)));
+            android.widget.Toast.makeText(this, R.string.phone_open_links_youtube_hint, android.widget.Toast.LENGTH_LONG).show();
+        } catch (android.content.ActivityNotFoundException e) {
+            startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", packageName, null)));
+        }
+    }
+
+    private void openOwnLinkSettings() {
         android.content.Intent intent = Build.VERSION.SDK_INT >= 31
                 ? new android.content.Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
                         android.net.Uri.parse("package:" + getPackageName()))
@@ -284,6 +344,7 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
 
     @Override
     protected void onPause() {
+        mSeasonalTheme.pause();
         super.onPause();
         if (mFeedPreview != null) {
             mFeedPreview.onPause(); // the player, another page, the home screen, screen off: no preview
@@ -304,6 +365,7 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
 
     @Override
     protected void onDestroy() {
+        mSeasonalTheme.destroy();
         super.onDestroy();
         MediaServiceManager.instance().removeAccountListener(this);
         if (mYou != null) {
@@ -409,6 +471,23 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
         mTopBar = topBar;
         mStatusStrip = statusStrip;
 
+        // Seasonal lights and snow over the header (under the status strip, so they slide away with the bar)
+        PhoneSeasonalDecor decor = new PhoneSeasonalDecor(this);
+        decor.setVisibility(View.GONE);
+        root.addView(decor, root.indexOfChild(topBar) + 1,
+                new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, android.view.Gravity.TOP));
+        topBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            ViewGroup.LayoutParams params = decor.getLayoutParams();
+            int height = v.getHeight(); // the snow melts away at the bottom of the header
+            if (params.height != height) {
+                params.height = height;
+                decor.setLayoutParams(params);
+            }
+            decor.setTopInset(v.getPaddingTop());
+        });
+        mSeasonalDecor = decor;
+        mSeasonalTheme.setDecor(decor);
+
         mList.addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(androidx.recyclerview.widget.RecyclerView recyclerView, int dx, int dy) {
@@ -428,6 +507,7 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
 
     private View mTopBar;
     private View mStatusStrip;
+    private View mSeasonalDecor;
 
     /** Home's top bar back in place (another page opened, or the top reached) */
     private void showTopBar() {
@@ -438,6 +518,9 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
 
     private void moveTopBar(float y) {
         mTopBar.setTranslationY(y);
+        if (mSeasonalDecor != null) {
+            mSeasonalDecor.setTranslationY(y);
+        }
         mStatusStrip.setVisibility(y < 0 ? View.VISIBLE : View.GONE);
         // The loading line sits under the top bar: move it with the bar
         View progress = findViewById(R.id.phone_progress_bar);
@@ -501,6 +584,7 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
             mRefresh.setProgressViewOffset(false, top - dp(40), top + dp(24)); // the spinner comes out under the top bar
         }
         int bottom = mBottomBar.getHeight();
+        updateSeasonalFooter();
         if (mList.getPaddingTop() != top || mList.getPaddingBottom() != bottom + dp(8)) {
             // At the top of the list: it stays at the top when the top bar grows or shrinks (e.g. the You page's
             // account header filling in with the name and buttons). Otherwise the first row, the History shelf's
@@ -517,6 +601,10 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
             params.topMargin = top;
             progress.setLayoutParams(params);
         }
+    }
+
+    void updateSeasonalFooter() {
+        mSeasonalTheme.setBottomInset(mBottomBar.getHeight() + PhoneUpdateBanner.heightOn(this));
     }
 
     private void setupTopBar() {
@@ -765,6 +853,7 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
     }
 
     private void updateChips() {
+        mSeasonalTheme.setHome(mCurrentTab == TAB_HOME);
         mChips.removeAllViews();
         List<BrowseSection> sections = sectionsOfTab(mCurrentTab);
 
@@ -1069,6 +1158,7 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
         hideMessage();
         showProgress(false);
         mAdapter.setFilter(null);
+        mAdapter.setHistory(false);
         mAdapter.setMode(FeedAdapter.MODE_FLAT);
         mAdapter.setHeaderView(mYou.getView());
         mList.scrollToPosition(0);
@@ -1132,7 +1222,8 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
         }
         mPageBar.setVisibility(page ? View.VISIBLE : View.GONE);
         if (page) {
-            mPageTitle.setText(mCurrentSection.getTitle());
+            // History has its name large under the bar, as the YouTube app
+            mPageTitle.setText(mCurrentSection.getId() == MediaGroup.TYPE_HISTORY ? null : mCurrentSection.getTitle());
             mAccountHeader.setVisibility(View.GONE);
             findViewById(R.id.phone_settings_button).setVisibility(View.GONE);
             findViewById(R.id.phone_incognito).setVisibility(View.GONE);
@@ -1212,12 +1303,19 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
         mLoadedSection = load;
 
         boolean subsFeed = isSubscriptionsFeed() && isSignedIn();
+        boolean history = load == section && section.getId() == MediaGroup.TYPE_HISTORY;
         mAdapter.setFilter(null);
-        mAdapter.setHeaderView(load != section ? mSignInCard : subsFeed ? mSubsHeader.getView() : null);
+        mAdapter.setHistory(history);
+        if (history) {
+            mAdapter.setHistoryOwnShorts(PhoneShortsHistory.list(this));
+            android.util.Log.d("PhoneHistory", "opened");
+        }
+        mAdapter.setHeaderView(load != section ? mSignInCard : subsFeed ? mSubsHeader.getView() : history ? historyHeader() : null);
         if (subsFeed) {
             mSubsHeader.onShown(false);
         }
-        mAdapter.setMode(load != section && load.getType() == BrowseSection.TYPE_ROW ? FeedAdapter.MODE_FEED : modeOf(load));
+        mAdapter.setMode(history ? FeedAdapter.MODE_ROWS
+                : load != section && load.getType() == BrowseSection.TYPE_ROW ? FeedAdapter.MODE_FEED : modeOf(load));
         mList.scrollToPosition(0);
 
         if (load.getType() == BrowseSection.TYPE_ERROR && load.getData() instanceof ErrorFragmentData) {
@@ -1448,11 +1546,209 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
             return;
         }
 
+        if (isHomeFeed() && group.getVideos() != null) {
+            // The account's own Home Shorts: starting points of the personal Shorts feed
+            List<Video> homeShorts = new ArrayList<>();
+            boolean shelf = group.isShorts();
+            for (Video video : group.getVideos()) {
+                if (video != null && (shelf || video.isShorts)) {
+                    video.isShorts = true;
+                    homeShorts.add(video);
+                }
+            }
+            PhoneShortsQueue.rememberHomeShorts(homeShorts);
+        }
         mAdapter.update(group);
+        if (isSection(MediaGroup.TYPE_HISTORY)) {
+            android.util.Log.d("PhoneHistory", "group: action " + group.getAction() + ", " + (group.getVideos() != null ? group.getVideos().size() : -1)
+                    + " videos; list now " + mAdapter.getItemCount() + " items, mode " + mAdapter.getMode());
+        }
+        if (isSection(MediaGroup.TYPE_HISTORY) && group.getVideos() != null) {
+            // History's Shorts go to its Shorts shelf: the ones YouTube didn't mark are found by their picture
+            PhoneShortsDetect.mark(this, group.getVideos(), () -> {
+                if (!isFinishing() && isSection(MediaGroup.TYPE_HISTORY)) {
+                    mAdapter.refresh();
+                }
+            });
+        }
+        addHomeShortsIfMissing();
         checkScrollEndLater();
         if (group.getVideos() != null && !group.getVideos().isEmpty()) {
             PhoneWarmup.startOnce(); // the first feed is on screen: get YouTube's session ready for the first video
         }
+    }
+
+    // region History, as the YouTube app's: its name large, "Search watch history", then All / Videos / Shorts
+
+    private View mHistoryHeader;
+    private android.widget.EditText mHistoryQuery;
+    private LinearLayout mHistoryChips;
+    private int mHistoryKind = FeedAdapter.HISTORY_ALL;
+
+    private View historyHeader() {
+        if (mHistoryHeader == null) {
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+
+            TextView title = new TextView(this);
+            title.setText(R.string.phone_you_history);
+            title.setTextColor(getResources().getColor(R.color.phone_text));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
+            title.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL));
+            title.setPadding(dp(16), dp(2), dp(16), dp(14));
+            box.addView(title);
+
+            LinearLayout search = new LinearLayout(this);
+            search.setGravity(Gravity.CENTER_VERTICAL);
+            search.setPadding(dp(16), 0, dp(12), 0);
+            search.setBackgroundColor(PhoneTheme.isNight(this) ? 0xFF272727 : 0xFFF2F2F2);
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(R.drawable.ic_phone_search);
+            icon.setImageTintList(android.content.res.ColorStateList.valueOf(getResources().getColor(R.color.phone_text_2)));
+            search.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            mHistoryQuery = new android.widget.EditText(this);
+            mHistoryQuery.setHint(R.string.phone_history_search);
+            mHistoryQuery.setHintTextColor(getResources().getColor(R.color.phone_text_2));
+            mHistoryQuery.setTextColor(getResources().getColor(R.color.phone_text));
+            mHistoryQuery.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            mHistoryQuery.setSingleLine(true);
+            mHistoryQuery.setBackground(null);
+            mHistoryQuery.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+            mHistoryQuery.setOnEditorActionListener((v, action, event) -> {
+                hideKeyboard();
+                return true;
+            });
+            mHistoryQuery.addTextChangedListener(new android.text.TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence text, int start, int before, int count) {
+                    applyHistoryQuery();
+                }
+
+                @Override
+                public void afterTextChanged(android.text.Editable text) {
+                }
+            });
+            LinearLayout.LayoutParams queryParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            queryParams.setMarginStart(dp(18));
+            search.addView(mHistoryQuery, queryParams);
+            box.addView(search, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+
+            android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+            scroll.setHorizontalScrollBarEnabled(false);
+            mHistoryChips = new LinearLayout(this);
+            mHistoryChips.setPadding(dp(16), dp(16), dp(16), dp(10));
+            int[] names = {R.string.phone_filter_all, R.string.phone_filter_videos, R.string.header_shorts};
+            int[] kinds = {FeedAdapter.HISTORY_ALL, FeedAdapter.HISTORY_VIDEOS, FeedAdapter.HISTORY_SHORTS};
+            for (int i = 0; i < names.length; i++) {
+                int kind = kinds[i];
+                TextView chip = new TextView(this);
+                chip.setText(names[i]);
+                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                chip.setGravity(Gravity.CENTER);
+                chip.setPadding(dp(14), 0, dp(14), 0);
+                chip.setTag(kind);
+                chip.setOnClickListener(v -> {
+                    mHistoryKind = kind;
+                    styleHistoryChips();
+                    mAdapter.setHistoryKind(kind);
+                });
+                LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+                chipParams.setMarginEnd(dp(10));
+                mHistoryChips.addView(chip, chipParams);
+            }
+            scroll.addView(mHistoryChips);
+            box.addView(scroll);
+            mHistoryHeader = box;
+        }
+        // Opened again: everything, no words
+        mHistoryKind = FeedAdapter.HISTORY_ALL;
+        if (mHistoryQuery.length() > 0) {
+            mHistoryQuery.setText(null);
+        }
+        styleHistoryChips();
+        return mHistoryHeader;
+    }
+
+    private void styleHistoryChips() {
+        boolean night = PhoneTheme.isNight(this);
+        for (int i = 0; i < mHistoryChips.getChildCount(); i++) {
+            TextView chip = (TextView) mHistoryChips.getChildAt(i);
+            boolean chosen = (int) chip.getTag() == mHistoryKind;
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(dp(8));
+            int on = night ? 0xFFF1F1F1 : 0xFF0F0F0F;
+            int off = night ? 0xFF272727 : 0xFFF2F2F2;
+            bg.setColor(chosen ? on : off);
+            chip.setBackground(bg);
+            chip.setTextColor(chosen ? (night ? 0xFF0F0F0F : 0xFFFFFFFF) : getResources().getColor(R.color.phone_text));
+            chip.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        }
+    }
+
+    /** The words typed: the history's videos and Shorts whose title or channel has them */
+    private void applyHistoryQuery() {
+        String query = mHistoryQuery.getText().toString().trim().toLowerCase(java.util.Locale.getDefault());
+        if (query.isEmpty()) {
+            mAdapter.setFilter(null);
+            return;
+        }
+        mAdapter.setFilter(video -> {
+            String title = video.getTitle() != null ? video.getTitle().toLowerCase(java.util.Locale.getDefault()) : "";
+            String author = video.getAuthor() != null ? video.getAuthor().toLowerCase(java.util.Locale.getDefault()) : "";
+            return title.contains(query) || author.contains(query);
+        });
+    }
+
+    // endregion
+
+    /** Id of the Shorts block the app puts in Home (see addHomeShortsIfMissing) */
+    private static final int HOME_SHORTS_ID = "phone_home_shorts".hashCode();
+    private static final int HOME_SHORTS_COUNT = 8;
+    private static final int HOME_SHORTS_AFTER = 1; // after the first row of videos, as in the YouTube app
+
+    /**
+     * Home: YouTube's answer has a Shorts shelf only now and then (#94). When the first rows came without one, a block
+     * of Shorts from the Shorts feed (loaded ahead anyway, for the Shorts tab) goes in after the first row. Not when
+     * Shorts are hidden from Home in Settings.
+     */
+    private void addHomeShortsIfMissing() {
+        if (!isHomeFeed() || mAdapter.groupCount() < 2 || mAdapter.hasShortsGroup()) {
+            return;
+        }
+        com.liskovsoft.youtubeapi.service.internal.MediaServiceData data = com.liskovsoft.youtubeapi.service.internal.MediaServiceData.instance();
+        if (data.isContentHidden(com.liskovsoft.youtubeapi.service.internal.MediaServiceData.CONTENT_SHORTS_HOME)) {
+            return;
+        }
+        PhoneShortsQueue.preload(this, () -> runOnUiThread(() -> {
+            if (isFinishing() || !isHomeFeed() || mAdapter.hasShortsGroup()) {
+                return;
+            }
+            List<Video> shorts = new ArrayList<>();
+            for (Video video : PhoneShortsQueue.videos()) {
+                if (video != null && video.videoId != null) {
+                    video.isShorts = true;
+                    shorts.add(video);
+                    if (shorts.size() >= HOME_SHORTS_COUNT) {
+                        break;
+                    }
+                }
+            }
+            if (shorts.size() < 2) {
+                return;
+            }
+            VideoGroup block = VideoGroup.from(shorts, null, -1);
+            block.setId(HOME_SHORTS_ID);
+            block.setTitle(getString(R.string.header_shorts));
+            mAdapter.insertGroup(block, HOME_SHORTS_AFTER);
+        }));
+    }
+
+    private boolean isHomeFeed() {
+        return !mYouDashboard && mSubsChannelGroup == null && isSection(MediaGroup.TYPE_HOME);
     }
 
     @Override
@@ -1605,6 +1901,15 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
         items.add(PhoneSetting.header(getString(R.string.phone_settings_appearance)));
         items.add(PhoneSetting.dropDown(getString(R.string.phone_theme), getString(PhoneTheme.valueRes(PhoneTheme.get(this))),
                 R.drawable.ic_phone_brightness, this::pickTheme));
+        items.add(PhoneSetting.toggle(getString(R.string.phone_seasonal_themes), mSeasonalTheme.isAutomatic(),
+                R.drawable.ic_phone_tune, () -> {
+                    mSeasonalTheme.setAutomatic(!mSeasonalTheme.isAutomatic());
+                    refreshSettingsRows();
+                }).summary(getString(R.string.phone_seasonal_themes_summary)));
+        items.add(PhoneSetting.dropDown(getString(R.string.phone_app_icon), getString(PhoneAppIcon.nameRes(PhoneAppIcon.get(this))),
+                R.drawable.ic_phone_play, this::pickAppIcon));
+        items.add(PhoneSetting.dropDown(getString(R.string.phone_app_name), getString(PhoneAppIcon.appNameRes(PhoneAppIcon.getName(this))),
+                R.drawable.ic_phone_tune, this::pickAppName));
         addEngineSetting(items, engine, R.string.settings_main_ui);
         addEngineSetting(items, engine, R.string.settings_language_country);
 
@@ -1631,8 +1936,20 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
             refreshSettingsRows();
         }));
         if (PhoneNewVideos.isEnabled(this)) {
+            items.add(PhoneSetting.toggle(getString(R.string.phone_notify_shorts), PhoneNewVideos.isShortsOn(this), R.drawable.ic_phone_shorts, () -> {
+                PhoneNewVideos.setShortsOn(this, !PhoneNewVideos.isShortsOn(this));
+                refreshSettingsRows();
+            }).summary(getString(R.string.phone_notify_shorts_summary)));
             items.add(PhoneSetting.row(getString(R.string.phone_channel_notifications), R.drawable.ic_phone_bell_on,
                     () -> PhoneChannelBells.show(this)).summary(getString(R.string.phone_channel_notifications_summary)));
+            // The check runs while the app is closed only if Android's battery saving lets it
+            boolean free = PhoneNewVideos.isUnrestricted(this);
+            String backgroundStatus = getString(free ? R.string.phone_notify_background_on
+                    : R.string.phone_notify_background_off);
+            items.add(PhoneSetting.row(getString(R.string.phone_notify_background),
+                    R.drawable.ic_phone_update, () -> PhoneNewVideos.askUnrestricted(this))
+                    .summary(getString(R.string.phone_notify_background_summary) + "\n" + backgroundStatus));
+            items.add(PhoneSetting.row(getString(R.string.phone_notify_check_now), R.drawable.ic_phone_search, this::checkNewVideosNow));
         }
 
         // What's shown: skipping sponsors, better titles, search
@@ -1672,6 +1989,29 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
         return items;
     }
 
+    /** Settings › Notifications › Check now: the background check, right away (and its result) */
+    private void checkNewVideosNow() {
+        android.widget.Toast.makeText(this, R.string.phone_notify_checking, android.widget.Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int found;
+            try {
+                found = PhoneNewVideos.check(getApplicationContext());
+            } catch (Throwable e) {
+                found = -1;
+            }
+            int result = found;
+            runOnUiThread(() -> {
+                if (isFinishing()) {
+                    return;
+                }
+                String text = result < 0 ? getString(R.string.phone_notify_check_failed)
+                        : result == 0 ? getString(R.string.phone_notify_check_none)
+                        : getResources().getQuantityString(R.plurals.phone_new_videos_count, result, result);
+                android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show();
+            });
+        }, "new-videos-now").start();
+    }
+
     /** Theme: a drop-down under the row with the three choices, the current one ticked */
     private void pickTheme(View anchor) {
         int current = PhoneTheme.get(this);
@@ -1690,6 +2030,73 @@ public class PhoneBrowseActivity extends PhoneActivity implements BrowseView, Fe
             return true;
         });
         menu.show();
+    }
+
+    /** Settings › App icon: StreamTube's or the YouTube logo on the home screen (a tick on the one in use) */
+    private void pickAppIcon(View anchor) {
+        int current = PhoneAppIcon.get(this);
+        PhonePlayerSheet.Sheet sheet = new PhonePlayerSheet.Sheet(this, getString(R.string.phone_app_icon));
+        int[] icons = {PhoneAppIcon.STREAMTUBE, PhoneAppIcon.YOUTUBE};
+        int[] previews = {R.mipmap.app_icon, R.drawable.phone_icon_preview_yt};
+        for (int i = 0; i < icons.length; i++) {
+            int icon = icons[i];
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(24), dp(10), dp(24), dp(10));
+            row.setBackgroundResource(R.drawable.phone_ripple);
+            ImageView tick = new ImageView(this);
+            tick.setImageResource(R.drawable.ic_phone_check);
+            tick.setImageTintList(android.content.res.ColorStateList.valueOf(getResources().getColor(R.color.phone_text)));
+            tick.setVisibility(icon == current ? View.VISIBLE : View.INVISIBLE);
+            row.addView(tick, new LinearLayout.LayoutParams(dp(26), dp(26)));
+            ImageView preview = new ImageView(this);
+            preview.setImageResource(previews[i]);
+            preview.setClipToOutline(true);
+            android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+            shape.setCornerRadius(dp(14));
+            shape.setColor(0xFFFFFFFF);
+            preview.setBackground(shape);
+            LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(dp(56), dp(56));
+            previewParams.setMarginStart(dp(22));
+            row.addView(preview, previewParams);
+            TextView name = new TextView(this);
+            name.setText(PhoneAppIcon.nameRes(icon));
+            name.setTextColor(getResources().getColor(R.color.phone_text));
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            nameParams.setMarginStart(dp(20));
+            row.addView(name, nameParams);
+            row.setOnClickListener(v -> {
+                sheet.dismiss();
+                if (icon != current) {
+                    PhoneAppIcon.set(this, icon);
+                    PhoneAppIcon.applyTo(getWindow().getDecorView()); // the top bar's mark now
+                    android.widget.Toast.makeText(this, R.string.phone_app_icon_note, android.widget.Toast.LENGTH_LONG).show();
+                    refreshSettingsRows();
+                }
+            });
+            sheet.addView(row);
+        }
+        sheet.show();
+    }
+
+    /** Settings › App name: StreamTube or YouTube under the home screen icon (and in the top bar) */
+    private void pickAppName(View anchor) {
+        int current = PhoneAppIcon.getName(this);
+        PhonePlayerSheet.Sheet sheet = new PhonePlayerSheet.Sheet(this, getString(R.string.phone_app_name));
+        for (int name : new int[] {PhoneAppIcon.STREAMTUBE, PhoneAppIcon.YOUTUBE}) {
+            sheet.addRow(0, getString(PhoneAppIcon.appNameRes(name)), null,
+                    name == current, () -> {
+                        sheet.dismiss();
+                        if (name != current) {
+                            PhoneAppIcon.setName(this, name);
+                            PhoneAppIcon.applyTo(getWindow().getDecorView());
+                            android.widget.Toast.makeText(this, R.string.phone_app_name_note, android.widget.Toast.LENGTH_LONG).show();
+                            refreshSettingsRows();
+                        }
+                    });
+        }
+        sheet.show();
     }
 
     private void addEngineSetting(java.util.List<com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem> items,
